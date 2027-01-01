@@ -88,12 +88,14 @@ var YamlOnlyKeys = map[string]bool{
 	"no-git-ops":      true, // Disable git ops in bd prime session close protocol (GH#593)
 	"agent.profile":   true, // Explicit policy profile for bd prime's close protocol (GH#3423)
 
-	// Per-repository opt-outs for git hook and .gitignore management. They
-	// are read from the workspace's files (config.HooksManaged and
-	// config.GitignoreManaged), often before or without a database, and they
-	// belong in the tracked file so every clone of the repository agrees.
+	// Per-repository / user opt-outs for git hook, .gitignore, and agent file
+	// management. They are read from the workspace/user files
+	// (config.HooksManaged, config.GitignoreManaged, config.AgentsManaged),
+	// often before or without a database, and belong in tracked/user YAML so
+	// every clone or workspace agrees.
 	HooksManageKey:     true,
 	GitignoreManageKey: true,
+	AgentsManageKey:    true,
 
 	// Sync settings
 	"sync.remote":     true, // Primary: any Dolt-compatible remote URL
@@ -2336,7 +2338,7 @@ func validateYamlConfigValue(key, value string) error {
 		if _, err := strconv.ParseBool(value); err != nil {
 			return fmt.Errorf("prime.disabled must be true or false, got %q", value)
 		}
-	case HooksManageKey, GitignoreManageKey:
+	case HooksManageKey, GitignoreManageKey, AgentsManageKey:
 		// manageSetting reads any other value as the default (true), so refuse
 		// it here rather than store an opt-out that does nothing.
 		if _, err := strconv.ParseBool(strings.TrimSpace(value)); err != nil {

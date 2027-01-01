@@ -15,6 +15,7 @@ import (
 
 	"github.com/steveyegge/beads/cmd/bd/doctor/fix"
 	"github.com/steveyegge/beads/cmd/bd/setup"
+	"github.com/steveyegge/beads/internal/config"
 )
 
 var latestPyPIVersionFetcher = fetchLatestPyPIVersion
@@ -22,6 +23,9 @@ var latestPyPIVersionFetcher = fetchLatestPyPIVersion
 // CheckClaude returns Claude integration verification as a DoctorCheck.
 // repoPath is the project root directory.
 func CheckClaude(repoPath string) DoctorCheck {
+	if !config.AgentsManaged(ResolveBeadsDirForRepo(repoPath)) {
+		return notManagedCheck("Claude Integration", config.AgentsManageKey)
+	}
 	// Check what's installed
 	hasPlugin := isBeadsPluginInstalled(repoPath)
 	hasMCP := isMCPServerInstalled(repoPath)

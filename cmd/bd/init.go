@@ -641,6 +641,7 @@ Non-interactive mode (--non-interactive or BD_NON_INTERACTIVE=1):
 		stealth, _ := cmd.Flags().GetBool("stealth")
 		skipHooks, _ := cmd.Flags().GetBool("skip-hooks")
 		skipAgents, _ := cmd.Flags().GetBool("skip-agents")
+		skipAgentsChanged := cmd.Flags().Changed("skip-agents")
 		force, _ := cmd.Flags().GetBool("force")
 		reinitLocal, _ := cmd.Flags().GetBool("reinit-local")
 		initIfMissing, _ := cmd.Flags().GetBool("init-if-missing")
@@ -962,6 +963,7 @@ Non-interactive mode (--non-interactive or BD_NON_INTERACTIVE=1):
 				stealth:                stealth,
 				skipHooks:              skipHooks,
 				skipAgents:             skipAgents,
+				skipAgentsChanged:      skipAgentsChanged,
 				keepHomeClean:          keepHomeClean,
 				reinitLocal:            reinitLocal,
 				contributor:            contributor,
@@ -2506,8 +2508,10 @@ Non-interactive mode (--non-interactive or BD_NON_INTERACTIVE=1):
 		}
 
 		// Add agent instructions to AGENTS.md (or custom filename via --agents-file)
-		// Skip in stealth mode (user wants invisible setup) or when explicitly skipped
-		if !stealth && !skipAgents {
+		// Skip in stealth mode (user wants invisible setup), when explicitly skipped,
+		// or when agents.manage=false (unless --skip-agents=false overrides it).
+		effectiveSkipAgents := skipAgents || (!stealth && skipUnmanagedInitAgents(beadsDir, skipAgentsChanged, quiet))
+		if !stealth && !effectiveSkipAgents {
 			agentsTemplate, _ := cmd.Flags().GetString("agents-template")
 			agentsProfileStr, _ := cmd.Flags().GetString("agents-profile")
 			agentsProfile := agents.Profile(agentsProfileStr)
@@ -2541,8 +2545,8 @@ Non-interactive mode (--non-interactive or BD_NON_INTERACTIVE=1):
 		}
 
 		// Auto-setup Claude hooks, Codex, and Cursor project integration. Skip in
-		// stealth mode or when agents are skipped.
-		if !stealth && !skipAgents && !isBareGitRepo() {
+		// stealth mode or when agents are skipped/unmanaged.
+		if !stealth && !effectiveSkipAgents && !isBareGitRepo() {
 			// --quiet drops the installers' progress like every other init
 			// message; failures still reach stderr (the installers' own
 			// error lines and the warnings below), quiet or not.
@@ -2568,7 +2572,8 @@ Non-interactive mode (--non-interactive or BD_NON_INTERACTIVE=1):
 		// not the project's, and the commit would stage the legacy ~/.beads
 		// and the home's own agent files into it (see guardInitInHomeDir).
 		if !stealth && useLocalBeads && !keepHomeClean {
-			commitEmbeddedInitArtifacts(cwd, quiet)
+			stageAgents := config.AgentsManaged(beadsDir) || (skipAgentsChanged && !skipAgents)
+			commitEmbeddedInitArtifactsWithAgents(cwd, quiet, stageAgents)
 		}
 
 		// Check for missing git upstream and warn if not configured.
@@ -4711,9 +4716,32 @@ func resolveInitDoltMode(proxiedFlag, sharedFlag, serverFlag bool) string {
 	return "embedded"
 }
 
+const agentsNotManagedNote = "Agent files not managed by bd (agents.manage=false); skipped"
+
+// skipUnmanagedInitAgents reports whether init must leave agent instruction
+// and editor integration files alone because agents.manage is false for the
+// workspace being initialized (and the caller did not explicitly pass
+// --skip-agents), printing the one informational line init shows for it.
+func skipUnmanagedInitAgents(beadsDir string, skipAgentsChanged, quiet bool) bool {
+	if skipAgentsChanged {
+		return false
+	}
+	if config.AgentsManaged(beadsDir) {
+		return false
+	}
+	if !quiet {
+		fmt.Printf("  %s\n", agentsNotManagedNote)
+	}
+	return true
+}
+
 // commitEmbeddedInitArtifacts stages the local init artifacts and preserves the
 // optional-add and nonfatal commit behavior of the embedded bootstrap.
 func commitEmbeddedInitArtifacts(workDir string, quiet bool) {
+	commitEmbeddedInitArtifactsWithAgents(workDir, quiet, config.AgentsManaged(filepath.Join(workDir, ".beads")))
+}
+
+func commitEmbeddedInitArtifactsWithAgents(workDir string, quiet, stageAgents bool) {
 	if initArtifactGitCommand(workDir, "rev-parse", "--git-dir").Run() != nil {
 		if !quiet {
 			fmt.Fprintln(os.Stderr, "Note: skipped bootstrap commit because Git could not resolve the selected repository.")
@@ -4722,30 +4750,32 @@ func commitEmbeddedInitArtifacts(workDir string, quiet bool) {
 	}
 	gitignoreManaged := config.GitignoreManaged(filepath.Join(workDir, ".beads"))
 	if stageInitBeadsArtifacts(workDir, gitignoreManaged) {
-		// Also stage the agents file if it exists
-		agentsFileToStage := config.SafeAgentsFile()
-		if _, statErr := os.Stat(filepath.Join(workDir, agentsFileToStage)); statErr == nil {
-			agentsCmd := initArtifactGitCommand(workDir, "add", agentsFileToStage)
-			_ = agentsCmd.Run()
-		}
-		// Also stage Claude settings if created by init
-		claudeSettingsPath := filepath.Join(".claude", "settings.json")
-		if _, statErr := os.Stat(filepath.Join(workDir, claudeSettingsPath)); statErr == nil {
-			claudeCmd := initArtifactGitCommand(workDir, "add", claudeSettingsPath)
-			_ = claudeCmd.Run()
-		}
-		// Also stage CLAUDE.md if created by setup
-		if _, statErr := os.Stat(filepath.Join(workDir, "CLAUDE.md")); statErr == nil {
-			claudeMdCmd := initArtifactGitCommand(workDir, "add", "CLAUDE.md")
-			_ = claudeMdCmd.Run()
-		}
-		// Also stage Codex and Cursor project integration files if created
-		// by setup. Cursor project hooks/rules are meant to be committed
-		// (a no-op git add if .cursor/ is gitignored in this repo).
-		for _, path := range []string{".agents", ".codex", ".cursor"} {
-			if _, statErr := os.Stat(filepath.Join(workDir, path)); statErr == nil {
-				codexCmd := initArtifactGitCommand(workDir, "add", path)
-				_ = codexCmd.Run()
+		if stageAgents {
+			// Also stage the agents file if it exists
+			agentsFileToStage := config.SafeAgentsFile()
+			if _, statErr := os.Stat(filepath.Join(workDir, agentsFileToStage)); statErr == nil {
+				agentsCmd := initArtifactGitCommand(workDir, "add", agentsFileToStage)
+				_ = agentsCmd.Run()
+			}
+			// Also stage Claude settings if created by init
+			claudeSettingsPath := filepath.Join(".claude", "settings.json")
+			if _, statErr := os.Stat(filepath.Join(workDir, claudeSettingsPath)); statErr == nil {
+				claudeCmd := initArtifactGitCommand(workDir, "add", claudeSettingsPath)
+				_ = claudeCmd.Run()
+			}
+			// Also stage CLAUDE.md if created by setup
+			if _, statErr := os.Stat(filepath.Join(workDir, "CLAUDE.md")); statErr == nil {
+				claudeMdCmd := initArtifactGitCommand(workDir, "add", "CLAUDE.md")
+				_ = claudeMdCmd.Run()
+			}
+			// Also stage Codex and Cursor project integration files if created
+			// by setup. Cursor project hooks/rules are meant to be committed
+			// (a no-op git add if .cursor/ is gitignored in this repo).
+			for _, path := range []string{".agents", ".codex", ".cursor"} {
+				if _, statErr := os.Stat(filepath.Join(workDir, path)); statErr == nil {
+					codexCmd := initArtifactGitCommand(workDir, "add", path)
+					_ = codexCmd.Run()
+				}
 			}
 		}
 		// Also stage .gitignore if modified by EnsureProjectGitignore, which

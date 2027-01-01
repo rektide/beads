@@ -16,7 +16,7 @@ import (
 // clearManageEnv unsets the environment overrides of both manage keys.
 func clearManageEnv(t *testing.T) {
 	t.Helper()
-	for _, name := range []string{"BD_HOOKS_MANAGE", "BD_GITIGNORE_MANAGE"} {
+	for _, name := range []string{"BD_HOOKS_MANAGE", "BD_GITIGNORE_MANAGE", "BD_AGENTS_MANAGE"} {
 		t.Setenv(name, "")
 		if err := os.Unsetenv(name); err != nil {
 			t.Fatal(err)
@@ -91,6 +91,7 @@ func requireSameTree(t *testing.T, before, after map[string]string) {
 const (
 	hooksOff     = "hooks:\n  manage: false\n"
 	gitignoreOff = "gitignore:\n  manage: false\n"
+	agentsOff    = "agents:\n  manage: false\n"
 	keysUnset    = "issue-prefix: demo\n"
 )
 
@@ -273,4 +274,31 @@ func TestGitignoreManageFalseLeavesProjectGitignoreAlone(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(managed, ".gitignore")); err != nil || !strings.Contains(string(got), ProjectGitignoreHeader) {
 		t.Errorf("key unset: EnsureProjectGitignore must add bd's section (err %v):\n%s", err, got)
 	}
+}
+
+func TestAgentsManageFalseDoctorChecksReportNotManaged(t *testing.T) {
+	clearManageEnv(t)
+
+	repo := manageRepo(t, agentsOff)
+	runInDir(t, repo, func() {
+		for _, check := range []DoctorCheck{
+			CheckAgentDocumentation(repo),
+			CheckClaude(repo),
+			CheckCursor(repo),
+		} {
+			if check.Status != StatusOK || !strings.Contains(check.Message, "agents.manage=false") {
+				t.Errorf("%s: got %s %q, want ok and not managed", check.Name, check.Status, check.Message)
+			}
+			if check.Fix != "" {
+				t.Errorf("%s: a not-managed check must offer no fix, got %q", check.Name, check.Fix)
+			}
+		}
+	})
+
+	managed := manageRepo(t, keysUnset)
+	runInDir(t, managed, func() {
+		if check := CheckAgentDocumentation(managed); check.Status != StatusWarning {
+			t.Errorf("key unset: Agent Documentation got %s %q, want warning for missing docs", check.Status, check.Message)
+		}
+	})
 }

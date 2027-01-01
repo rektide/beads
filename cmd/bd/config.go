@@ -1435,8 +1435,8 @@ var recognizedConfigKeys = map[string]bool{
 	"bdp.output-mode":    true,
 	"prime.max-memories": true, "prime.max-memory-chars": true,
 	"prime.disabled": true,
-	// Per-repository opt-outs for git hook and .gitignore management (yaml-only).
-	config.HooksManageKey: true, config.GitignoreManageKey: true,
+	// Per-repository / user opt-outs for git hook, .gitignore, and agent file management (yaml-only).
+	config.HooksManageKey: true, config.GitignoreManageKey: true, config.AgentsManageKey: true,
 	// Opt-in ceiling on the persistent-memory corpus, enforced by `bd
 	// remember` (0 = off). Yaml-only for the same reason the prime caps are:
 	// it is read through viper, so a DB-backed write would never be seen.

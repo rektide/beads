@@ -22,7 +22,7 @@ import (
 // clearManageEnvForTest unsets the environment overrides of both manage keys.
 func clearManageEnvForTest(t *testing.T) {
 	t.Helper()
-	for _, name := range []string{"BD_HOOKS_MANAGE", "BD_GITIGNORE_MANAGE"} {
+	for _, name := range []string{"BD_HOOKS_MANAGE", "BD_GITIGNORE_MANAGE", "BD_AGENTS_MANAGE"} {
 		t.Setenv(name, "")
 		require.NoError(t, os.Unsetenv(name))
 	}
@@ -89,6 +89,7 @@ func manageHookRepo(t *testing.T, configYAML string) (repo, hooksDir, beadsDir s
 const (
 	manageHooksOff     = "hooks:\n  manage: false\n"
 	manageGitignoreOff = "gitignore:\n  manage: false\n"
+	manageAgentsOff    = "agents:\n  manage: false\n"
 	manageKeysUnset    = "issue-prefix: demo\n"
 )
 
@@ -609,5 +610,98 @@ func TestGitignoreManageFalseInitCommitStagesOnlyBdFiles(t *testing.T) {
 	t.Run("embedded: a bd file the repository ignores stays out", func(t *testing.T) {
 		repo := initCommitRepo(t, manageGitignoreOff, "README.md\n")
 		require.Equal(t, []string{".beads/config.yaml", ".beads/hooks/pre-commit", ".beads/metadata.json"}, commitEmbedded(t, repo))
+	})
+}
+
+func TestAgentsManageFalseInitHelperAndBootstrapCommit(t *testing.T) {
+	clearManageEnvForTest(t)
+	isolateBeadsDirForTest(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	userConfig := filepath.Join(home, ".config", "bd", "config.yaml")
+
+	t.Run("skipUnmanagedInitAgents honors user config and explicit CLI override", func(t *testing.T) {
+		beadsDir := filepath.Join(t.TempDir(), ".beads")
+		require.NoError(t, os.MkdirAll(beadsDir, 0o700))
+		require.False(t, skipUnmanagedInitAgents(beadsDir, false, true))
+
+		require.NoError(t, os.MkdirAll(filepath.Dir(userConfig), 0o700))
+		require.NoError(t, os.WriteFile(userConfig, []byte(manageAgentsOff), 0o600))
+		t.Cleanup(func() { _ = os.Remove(userConfig) })
+
+		out := captureStdout(t, func() error {
+			require.True(t, skipUnmanagedInitAgents(beadsDir, false, false))
+			return nil
+		})
+		require.Contains(t, out, agentsNotManagedNote)
+		require.False(t, skipUnmanagedInitAgents(beadsDir, true, true), "explicit --skip-agents flag must take precedence over agents.manage: false")
+	})
+
+	t.Run("proxied init tail skips agent files under agents.manage: false", func(t *testing.T) {
+		selected, _, storage, _ := newInitHooksFixture(t)
+		require.NoError(t, os.WriteFile(filepath.Join(storage, "config.yaml"), []byte(manageAgentsOff), 0o600))
+
+		fs := storagefs.NewFileSystemProvider(selected, newBeadsDirTemplates(), newInitFileSystemAdapters(selected)).BeadsDirFSUseCase()
+		cmd := &cobra.Command{}
+		cmd.Flags().Bool("setup-exclude", true, "")
+		cmd.Flags().String("agents-template", "", "")
+		cmd.Flags().String("agents-profile", "", "")
+		cmd.Flags().String("agents-file", "", "")
+		in := initProxiedServerInput{skipHooks: true, skipAgents: false, nonInteractive: true}
+		tail := runInitTailContext{workDir: selected, beadsDir: storage, remoteURL: "file:///unused-agents-fixture-remote", fsUseCase: fs, gitUC: storagegit.NewGitProvider(selected).GitUseCase()}
+		out := captureStdout(t, func() error { return runInitProxiedServerTail(cmd, t.Context(), in, tail) })
+
+		require.Contains(t, out, agentsNotManagedNote)
+		for _, rel := range []string{"AGENTS.md", "CLAUDE.md", filepath.Join(".claude", "settings.json")} {
+			_, err := os.Stat(filepath.Join(selected, rel))
+			require.ErrorIs(t, err, os.ErrNotExist, "proxied init created %s under agents.manage: false", rel)
+		}
+	})
+
+	t.Run("bootstrap commits keep pre-existing agent files unstaged under agents.manage: false", func(t *testing.T) {
+		makeRepo := func(t *testing.T, configYAML string) string {
+			t.Helper()
+			repo := newGitRepo(t)
+			files := map[string]string{
+				".beads/config.yaml":    configYAML,
+				".beads/metadata.json":  "{}\n",
+				".beads/README.md":      "# beads\n",
+				"AGENTS.md":             "# hand-maintained agents\n",
+				"CLAUDE.md":             "# hand-maintained claude\n",
+				".claude/settings.json": "{}\n",
+				".codex/config.toml":    "# mine\n",
+				".cursor/hooks.json":    "{}\n",
+			}
+			for name, content := range files {
+				path := filepath.Join(repo, filepath.FromSlash(name))
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+				require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+			}
+			return repo
+		}
+		committed := func(t *testing.T, repo string) []string {
+			t.Helper()
+			cmd := exec.Command("git", "show", "--name-only", "--format=", "HEAD")
+			cmd.Dir = repo
+			out, err := cmd.CombinedOutput()
+			require.NoError(t, err, "%s", out)
+			return strings.Fields(string(out))
+		}
+
+		embRepo := makeRepo(t, manageAgentsOff)
+		commitEmbeddedInitArtifacts(embRepo, true)
+		embCommitted := committed(t, embRepo)
+		for _, p := range []string{"AGENTS.md", "CLAUDE.md", ".claude/settings.json", ".codex/config.toml", ".cursor/hooks.json"} {
+			require.NotContains(t, embCommitted, p)
+		}
+
+		proxRepo := makeRepo(t, manageAgentsOff)
+		_, err := storagegit.NewGitProvider(proxRepo).GitUseCase().CommitInitArtifacts(t.Context(), proxiedInitCommitParams(proxRepo))
+		require.NoError(t, err)
+		proxCommitted := committed(t, proxRepo)
+		for _, p := range []string{"AGENTS.md", "CLAUDE.md", ".claude/settings.json"} {
+			require.NotContains(t, proxCommitted, p)
+		}
 	})
 }

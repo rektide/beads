@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/steveyegge/beads/cmd/bd/setup"
+	"github.com/steveyegge/beads/internal/config"
 )
 
 // CheckCursor reports whether beads-managed Cursor agent hooks are installed.
@@ -17,6 +18,9 @@ import (
 // keep beads context alive across compaction in Cursor.
 // repoPath is the project root directory.
 func CheckCursor(repoPath string) DoctorCheck {
+	if !config.AgentsManaged(ResolveBeadsDirForRepo(repoPath)) {
+		return notManagedCheck("Cursor Integration", config.AgentsManageKey)
+	}
 	projectHooks := filepath.Join(repoPath, ".cursor", "hooks.json")
 	hasProject := hasBeadsCursorHooks(projectHooks)
 

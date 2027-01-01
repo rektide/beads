@@ -2000,7 +2000,7 @@ func writeManageConfig(t *testing.T, content string) string {
 // clearManageEnv unsets the manage keys' environment overrides for one test.
 func clearManageEnv(t *testing.T) {
 	t.Helper()
-	for _, name := range []string{"BD_HOOKS_MANAGE", "BD_GITIGNORE_MANAGE"} {
+	for _, name := range []string{"BD_HOOKS_MANAGE", "BD_GITIGNORE_MANAGE", "BD_AGENTS_MANAGE"} {
 		t.Setenv(name, "")
 		os.Unsetenv(name)
 	}
@@ -2247,7 +2247,7 @@ func TestResolveManageSettingNamesTheAnsweringLayer(t *testing.T) {
 }
 
 func TestManageKeysAreYamlOnlyAndValidated(t *testing.T) {
-	for _, key := range []string{HooksManageKey, GitignoreManageKey} {
+	for _, key := range []string{HooksManageKey, GitignoreManageKey, AgentsManageKey} {
 		if !IsYamlOnlyKey(key) {
 			t.Errorf("%s must be yaml-only so bd config set writes config.yaml", key)
 		}
@@ -2267,5 +2267,45 @@ func TestManageKeysAreYamlOnlyAndValidated(t *testing.T) {
 	if HooksManaged(beadsDir) {
 		data, _ := os.ReadFile(filepath.Join(beadsDir, ProjectConfigFileName))
 		t.Fatalf("hooks.manage written by SetYamlConfigInDir is not read back:\n%s", data)
+	}
+	if err := SetYamlConfigInDir(beadsDir, AgentsManageKey, "false"); err != nil {
+		t.Fatalf("SetYamlConfigInDir(%s): %v", AgentsManageKey, err)
+	}
+	if AgentsManaged(beadsDir) {
+		data, _ := os.ReadFile(filepath.Join(beadsDir, ProjectConfigFileName))
+		t.Fatalf("agents.manage written by SetYamlConfigInDir is not read back:\n%s", data)
+	}
+}
+
+func TestAgentsManageOptOutLayers(t *testing.T) {
+	clearManageEnv(t)
+	paths := isolateManageUserConfig(t)
+
+	unset := writeManageConfig(t, "issue-prefix: demo\n")
+	if !AgentsManaged(unset) {
+		t.Fatal("unset agents.manage must default to managed")
+	}
+
+	writeManageUserConfig(t, paths[2], "agents:\n  manage: false\n")
+	if AgentsManaged(unset) {
+		t.Fatal("user config agents.manage: false must apply to workspaces without an override")
+	}
+	wantUser := ManageSetting{Managed: false, Layer: ManageUser, Source: paths[2], Value: "false"}
+	if got := ResolveManageSetting(unset, AgentsManageKey); got != wantUser {
+		t.Errorf("user config: got %+v, want %+v", got, wantUser)
+	}
+
+	wsTrue := writeManageConfig(t, "agents:\n  manage: true\n")
+	if !AgentsManaged(wsTrue) {
+		t.Fatal("workspace agents.manage: true must override user config false")
+	}
+
+	t.Setenv("BD_AGENTS_MANAGE", "false")
+	if AgentsManaged(wsTrue) {
+		t.Fatal("BD_AGENTS_MANAGE=false must override workspace true")
+	}
+	wantEnv := ManageSetting{Managed: false, Layer: ManageEnv, Source: "BD_AGENTS_MANAGE", Value: "false"}
+	if got := ResolveManageSetting(wsTrue, AgentsManageKey); got != wantEnv {
+		t.Errorf("env: got %+v, want %+v", got, wantEnv)
 	}
 }

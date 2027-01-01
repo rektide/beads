@@ -155,6 +155,9 @@ func CheckLegacyMCPToolReferences(repoPath string) DoctorCheck {
 // and recommends adding it if missing, suggesting bd onboard or bd setup claude.
 // Also supports local-only variants (claude.local.md) that are gitignored.
 func CheckAgentDocumentation(repoPath string) DoctorCheck {
+	if !config.AgentsManaged(ResolveBeadsDirForRepo(repoPath)) {
+		return notManagedCheck("Agent Documentation", config.AgentsManageKey)
+	}
 	docFiles := agentDocFiles(repoPath)
 
 	var foundDocs []string

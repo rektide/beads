@@ -42,6 +42,7 @@ type initProxiedServerInput struct {
 	stealth                bool
 	skipHooks              bool
 	skipAgents             bool
+	skipAgentsChanged      bool
 	keepHomeClean          bool // see guardInitInHomeDir
 	reinitLocal            bool
 	contributor            bool
@@ -323,18 +324,26 @@ func runInitProxiedServer(cmd *cobra.Command, ctx context.Context, in initProxie
 // in workDir, staging what direct init does (commitEmbeddedInitArtifacts). A
 // workspace that sets gitignore.manage: false gets bd's own .beads files by name
 // (initTrackedBeadsPaths) instead of the whole directory, and keeps its project
-// .gitignore out of the commit, since bd did not change it.
+// .gitignore out of the commit, since bd did not change it. Likewise,
+// agents.manage: false keeps pre-existing agent instruction files out of the
+// commit unless explicitly overridden via --skip-agents=false.
 func proxiedInitCommitParams(workDir string) domain.CommitInitArtifactsParams {
+	return proxiedInitCommitParamsWithAgents(workDir, config.AgentsManaged(filepath.Join(workDir, ".beads")))
+}
+
+func proxiedInitCommitParamsWithAgents(workDir string, stageAgents bool) domain.CommitInitArtifactsParams {
 	params := domain.CommitInitArtifactsParams{
-		BeadsDir: ".beads/",
-		OptionalPaths: []string{
-			config.SafeAgentsFile(),
-			filepath.Join(".claude", "settings.json"),
-			"CLAUDE.md",
-		},
+		BeadsDir:  ".beads/",
 		Message:   "bd init: initialize beads issue tracking",
 		NoVerify:  true,
 		SkipHooks: true,
+	}
+	if stageAgents {
+		params.OptionalPaths = append(params.OptionalPaths,
+			config.SafeAgentsFile(),
+			filepath.Join(".claude", "settings.json"),
+			"CLAUDE.md",
+		)
 	}
 	if config.GitignoreManaged(filepath.Join(workDir, ".beads")) {
 		params.OptionalPaths = append(params.OptionalPaths, ".gitignore")
@@ -711,7 +720,8 @@ func runInitProxiedServerTail(cmd *cobra.Command, ctx context.Context, in initPr
 		}
 	}
 
-	if !in.stealth && !in.skipAgents {
+	effectiveSkipAgents := in.skipAgents || (!in.stealth && skipUnmanagedInitAgents(t.beadsDir, in.skipAgentsChanged, in.quiet))
+	if !in.stealth && !effectiveSkipAgents {
 		agentsTemplate, _ := cmd.Flags().GetString("agents-template")
 		agentsProfileStr, _ := cmd.Flags().GetString("agents-profile")
 		agentsFile, _ := cmd.Flags().GetString("agents-file")
@@ -750,7 +760,8 @@ func runInitProxiedServerTail(cmd *cobra.Command, ctx context.Context, in initPr
 	}
 
 	if !in.stealth && isRepo && t.useLocalBeads {
-		commitResult, err := gitUC.CommitInitArtifacts(ctx, proxiedInitCommitParams(t.workDir))
+		stageAgents := config.AgentsManaged(t.beadsDir) || (in.skipAgentsChanged && !in.skipAgents)
+		commitResult, err := gitUC.CommitInitArtifacts(ctx, proxiedInitCommitParamsWithAgents(t.workDir, stageAgents))
 		switch {
 		case err != nil && !in.quiet:
 			fmt.Fprintf(os.Stderr, "Warning: failed to commit beads files: %v\n", err)

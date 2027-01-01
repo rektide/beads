@@ -328,12 +328,14 @@ func initialize(beadsDirSetting string) error {
 	v.SetDefault("versioned-history.enabled", false)
 	v.SetDefault("no-db", false)
 	v.SetDefault("no-hooks", false)
-	// Per-repository opt-outs for bd's management of git hooks and of
-	// .beads/.gitignore. Read them through HooksManaged and GitignoreManaged
+	// Per-repository / user opt-outs for bd's management of git hooks,
+	// .beads/.gitignore, and agent instruction/integration files. Read them
+	// through HooksManaged, GitignoreManaged, and AgentsManaged
 	// (ResolveManageSetting), which read the files themselves, so they also
 	// answer for a workspace this process did not load.
 	v.SetDefault(HooksManageKey, true)
 	v.SetDefault(GitignoreManageKey, true)
+	v.SetDefault(AgentsManageKey, true)
 	v.SetDefault("db", "")
 	v.SetDefault("actor", "")
 	v.SetDefault("issue-prefix", "")
@@ -1070,12 +1072,14 @@ func GetBool(key string) bool {
 	return v.GetBool(key)
 }
 
-// HooksManageKey and GitignoreManageKey are the per-repository opt-outs a
-// repository sets in its tracked .beads/config.yaml when it manages its own git
-// hooks or its own .beads/.gitignore. Both default to true.
+// HooksManageKey, GitignoreManageKey, and AgentsManageKey are the opt-outs a
+// repository (in tracked .beads/config.yaml) or user (in ~/.config/bd/config.yaml)
+// sets when managing its own git hooks, .beads/.gitignore, or agent
+// instruction/integration files. All three default to true.
 const (
 	HooksManageKey     = "hooks.manage"
 	GitignoreManageKey = "gitignore.manage"
+	AgentsManageKey    = "agents.manage"
 )
 
 // HooksManaged reports whether bd may install, reinstall, inject into or
@@ -1097,6 +1101,14 @@ func GitignoreManaged(beadsDir string) bool {
 	return ResolveManageSetting(beadsDir, GitignoreManageKey).Managed
 }
 
+// AgentsManaged reports whether bd init may create or update agent instruction
+// and editor integration files (AGENTS.md, CLAUDE.md, .claude/settings.json,
+// Codex and Cursor project setup). It is false only when agents.manage is set
+// to false. beadsDir is read as for HooksManaged.
+func AgentsManaged(beadsDir string) bool {
+	return ResolveManageSetting(beadsDir, AgentsManageKey).Managed
+}
+
 // ManageLayer names the configuration layer a manage key was read from.
 type ManageLayer int
 
@@ -1104,7 +1116,7 @@ const (
 	// ManageDefault: no layer sets the key, so the default, true, applies.
 	ManageDefault ManageLayer = iota
 	// ManageEnv: the BD_ environment variable (BD_HOOKS_MANAGE,
-	// BD_GITIGNORE_MANAGE).
+	// BD_GITIGNORE_MANAGE, BD_AGENTS_MANAGE).
 	ManageEnv
 	// ManageWorkspaceLocal: the workspace's machine-local config.local.yaml.
 	ManageWorkspaceLocal
@@ -1115,7 +1127,7 @@ const (
 	ManageUser
 )
 
-// ManageSetting is a resolved hooks.manage or gitignore.manage value.
+// ManageSetting is a resolved hooks.manage, gitignore.manage, or agents.manage value.
 type ManageSetting struct {
 	Managed bool
 	Layer   ManageLayer
@@ -1126,7 +1138,8 @@ type ManageSetting struct {
 	Value  string
 }
 
-// ResolveManageSetting resolves key (HooksManageKey or GitignoreManageKey) for
+// ResolveManageSetting resolves key (HooksManageKey, GitignoreManageKey, or
+// AgentsManageKey) for
 // the workspace whose .beads directory is beadsDir. An empty beadsDir means the
 // workspace this process loaded its configuration from (the project config
 // Initialize found, by walking up or through BEADS_DIR). Both forms read the

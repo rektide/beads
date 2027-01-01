@@ -327,9 +327,14 @@ you manage your own agent instructions or don't want beads to modify tracked
 files:
 
 ```bash
-bd init --skip-agents    # Skip AGENTS.md and Claude/Codex setup generation
+bd init --skip-agents    # Skip AGENTS.md and Claude/Codex/Cursor setup generation
 bd init --stealth        # Full invisible mode (also skips hooks + agents)
 ```
+
+To make that opt-out persistent across repositories (or for one repository), set
+`agents.manage: false` in `~/.config/bd/config.yaml` or `.beads/config.yaml`
+(or export `BD_AGENTS_MANAGE=false`). Pass `--skip-agents=false` to opt back in
+for a single `bd init`.
 
 ### Jujutsu Setup
 
